@@ -88,8 +88,10 @@ you can loop around the next one.
   can loop first and tune after. Selecting a doodle shows the smoothing it was made with.
 - Without line detection a doodle is the photo inside its loop (transparent outside it). With it, the
   doodle is the extracted ink, cropped tight to the drawing.
-- **Save…** on a row saves that doodle; **Save all…** writes every doodle to a folder as
-  `<photo>_doodle1.png`, `<photo>_doodle2.png`, …
+- **Save…** on a row saves that doodle; **Save all…** asks for a file name and
+  saves every doodle with a number after it: `cat` gives `cat_1.png`, `cat_2.png`, …
+- Every save window opens in the folder you last saved to, even after restarting the app. Before
+  your first save, or if that folder is gone, it opens in the photo's folder.
 - **Open…** opens the doodle in a new window of its own: full-size preview, zoom, rotation and
   its own settings (starting from the main window's, including whether line detection and Apply Godot are on). **Save PNG** there saves the
   doodle. You can open several at once.

@@ -9,6 +9,7 @@ drawing loops around drawings.
 """
 
 import math
+import os
 import sys
 import tkinter as tk
 from dataclasses import dataclass
@@ -54,6 +55,26 @@ DARK = dict(bg="#202020", fg="#e8e8e8", muted="#a0a0a0", canvas="#2d2d2d",
 # "pressed" is also the "on" color of toggle buttons and the highlight behind the
 # doodle settings that belong to them
 _THEME = {"dark": None}       # None = not decided yet (follows Windows on first window)
+# Remembers the folder last saved to, also after the app is closed
+LAST_FOLDER_FILE = (Path(os.environ.get("APPDATA") or Path.home()) / "DoodleExtractor"
+                    / "last_save_folder.txt")
+
+
+def last_save_folder():
+    """The folder last saved to, or None if there is none or it's gone."""
+    try:
+        text = LAST_FOLDER_FILE.read_text(encoding="utf-8")
+        return text if text and Path(text).is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
+def remember_save_folder(folder):
+    try:
+        LAST_FOLDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LAST_FOLDER_FILE.write_text(str(folder), encoding="utf-8")
+    except OSError:
+        pass        # only a convenience: the image itself is saved
 
 
 def system_prefers_dark():
@@ -584,7 +605,7 @@ class DoodleApp:
         btns = ttk.Frame(panel)
         btns.pack(side="bottom", fill="x", pady=(6, 0))
         tip(ttk.Button(btns, text="Save all…", command=self.save_all_dialog),
-            "Save every doodle to a folder").pack(side="left")
+            "Save every doodle: pick one name, and _1, _2, _3… is added to it").pack(side="left")
         tip(ttk.Button(btns, text="Clear", command=self.clear_dialog),
             "Remove all doodles").pack(side="left", padx=6)
         self.select_button = ttk.Button(panel, text="Lasso doodle",
@@ -1112,6 +1133,10 @@ class DoodleApp:
             self.root.after_cancel(self._refresh_job)
             self.refresh()
 
+    def _save_folder(self):
+        """Where save dialogs start: the last folder saved to, else the photo's."""
+        return last_save_folder() or str(self.path.parent)
+
     def save_dialog(self):
         if not self._ready():
             return
@@ -1119,9 +1144,9 @@ class DoodleApp:
         p = filedialog.asksaveasfilename(
             title="Save ink PNG", defaultextension=".png",
             filetypes=[("PNG image", "*.png")],
-            initialdir=str(self.path.parent), initialfile=name, parent=self.root)
-        if p:
-            self.save_path(p)
+            initialdir=self._save_folder(), initialfile=name, parent=self.root)
+        if p and self.save_path(p):
+            remember_save_folder(Path(p).parent)
 
     def save_path(self, p):
         """Save the working image (the cropped area) as a PNG."""
@@ -1372,21 +1397,27 @@ class DoodleApp:
         p = filedialog.asksaveasfilename(
             title=f"Save doodle {i + 1}", defaultextension=".png",
             filetypes=[("PNG image", "*.png")], parent=self.root,
-            initialdir=str(self.path.parent), initialfile=self._doodle_name(i))
-        if p:
-            self.save_doodle(i, p)
+            initialdir=self._save_folder(), initialfile=self._doodle_name(i))
+        if p and self.save_doodle(i, p):
+            remember_save_folder(Path(p).parent)
 
-    def save_all(self, folder):
-        """Save every doodle into `folder`; returns the written paths."""
-        folder = Path(folder)
+    def _save_all_paths(self, target):
+        """`target` is a folder + name: <name>_1.png, <name>_2.png, … one per doodle."""
+        target = Path(target)
+        name = target.name
+        if name.lower().endswith(".png"):   # not .stem, which would cut "v1.2" short
+            name = name[:-4]
+        return [target.with_name(f"{name}_{i + 1}.png") for i in range(len(self.doodles))]
+
+    def save_all(self, target):
+        """Save every doodle as `target` plus _1, _2, …; returns the written paths."""
         written = []
-        for i in range(len(self.doodles)):
-            p = folder / self._doodle_name(i)
+        for i, p in enumerate(self._save_all_paths(target)):
             if not self.save_doodle(i, p):
                 break
             written.append(p)
         if written:
-            self.status.set(f"Saved {len(written)} doodle(s) to {folder}")
+            self.status.set(f"Saved {len(written)} doodle(s) to {written[0].parent}")
         return written
 
     def save_all_dialog(self):
@@ -1394,17 +1425,20 @@ class DoodleApp:
             messagebox.showinfo("No doodles", "Click Lasso doodle and drag around a drawing, or Auto select doodle and click one.",
                                 parent=self.root)
             return
-        folder = filedialog.askdirectory(title="Save all doodles to…",
-                                         initialdir=str(self.path.parent), parent=self.root)
-        if not folder:
+        # The dialog would check <name>.png, so the numbered files are checked below instead
+        target = filedialog.asksaveasfilename(
+            title="Save all doodles as… (_1, _2, _3… is added to the name)",
+            filetypes=[("PNG image", "*.png")], confirmoverwrite=False, parent=self.root,
+            initialdir=self._save_folder(), initialfile=self.base)
+        if not target:
             return
-        existing = [n for n in (self._doodle_name(i) for i in range(len(self.doodles)))
-                    if (Path(folder) / n).exists()]
+        existing = [p.name for p in self._save_all_paths(target) if p.exists()]
         if existing and not messagebox.askyesno(
                 "Overwrite?", f"{len(existing)} file(s) already exist, e.g. {existing[0]}.\n"
                               "Overwrite them?", parent=self.root):
             return
-        self.save_all(folder)
+        if self.save_all(target):
+            remember_save_folder(Path(target).parent)
 
     def _rebuild_rows(self):
         for child in self.list_inner.winfo_children():

@@ -125,6 +125,7 @@ def test_unicode_path():
 
 def test_gui():
     import tkinter as tk
+    import doodle_gui as gui
     from doodle_gui import DoodleApp
 
     bgr = fake_photo()[0]
@@ -199,8 +200,58 @@ def test_gui():
 
         out_dir = Path(d) / "doodles"
         out_dir.mkdir()
-        written = app.save_all(out_dir)
-        assert [p.name for p in written] == ["photo_doodle1.png", "photo_doodle2.png"]
+        written = app.save_all(out_dir / "cat")
+        assert written == [out_dir / "cat_1.png", out_dir / "cat_2.png"]
+        assert all(p.exists() for p in written)
+        for typed, first in [("cat.png", "cat_1.png"), ("cat.PNG", "cat_1.png"),
+                             ("v1.2", "v1.2_1.png")]:
+            assert app._save_all_paths(out_dir / typed)[0].name == first, typed
+
+        # Save all's dialog: cancel, then decline and accept overwriting
+        real = gui.filedialog.asksaveasfilename, gui.messagebox.askyesno, gui.LAST_FOLDER_FILE
+        gui.LAST_FOLDER_FILE = Path(d) / "prefs" / "last.txt"    # not the user's own
+        asked = []
+        try:
+            def answer(target, overwrite):
+                gui.filedialog.asksaveasfilename = lambda **k: target
+                gui.messagebox.askyesno = lambda *a, **k: asked.append(a) or overwrite
+                app.save_all_dialog()
+
+            answer("", True)
+            assert not asked and len(list(out_dir.iterdir())) == 2
+            answer(str(out_dir / "dog"), False)        # new name: nothing to ask
+            assert not asked and (out_dir / "dog_2.png").exists()
+            (out_dir / "dog_2.png").write_bytes(b"old")
+            answer(str(out_dir / "dog.png"), False)
+            assert len(asked) == 1 and (out_dir / "dog_2.png").read_bytes() == b"old"
+            answer(str(out_dir / "dog.png"), True)
+            assert len(asked) == 2 and (out_dir / "dog_2.png").read_bytes() != b"old"
+
+            # Every save dialog starts in the folder last saved to
+            starts = []
+
+            def save_to(dialog, target):
+                def ask(**k):
+                    starts.append(Path(k["initialdir"]))
+                    return str(target) if target else ""
+                gui.filedialog.asksaveasfilename = ask
+                dialog()
+
+            photo_dir, new = app.path.parent, [Path(d) / n for n in ("é1", "é2", "é3")]
+            for folder in new:
+                folder.mkdir()
+            gui.LAST_FOLDER_FILE.unlink()
+            save_to(app.save_dialog, "")                       # cancelled: not remembered
+            save_to(app.save_dialog, new[0] / "a.png")
+            save_to(lambda: app.save_doodle_dialog(0), new[1] / "b.png")
+            save_to(app.save_all_dialog, new[2] / "c")
+            save_to(app.save_dialog, "")
+            assert starts == [photo_dir, photo_dir, *new], starts
+            gui.remember_save_folder(Path(d) / "gone")         # deleted since: photo's folder
+            assert app._save_folder() == str(photo_dir)
+        finally:
+            (gui.filedialog.asksaveasfilename, gui.messagebox.askyesno,
+             gui.LAST_FOLDER_FILE) = real
         line = cv2.imdecode(np.fromfile(str(written[1]), np.uint8), cv2.IMREAD_UNCHANGED)
         assert abs(line.shape[1] - (300 + 8)) <= 10, line.shape   # line: 300px wide, 8px thick
 
